@@ -12,12 +12,16 @@ For a new project:
 5. Run `supabase/migrations/20261219120000_eight_chairs_per_table.sql`.
 6. Run `supabase/migrations/20261219140000_data_api_grants_and_auth.sql`.
 7. Run `supabase/migrations/20261219150000_guest_ages_uncle_constraint.sql`.
-8. Run `supabase/migrations/20261220000000_single_admin_enforcement.sql` (superseded by step 9).
-9. Run `supabase/migrations/20261220013000_two_admin_advisory_lock.sql` (supersedes `20261220000000` and `20261220010000`).
+8. Run `supabase/migrations/20261220013000_two_admin_advisory_lock.sql` (do not run the superseded `20261220000000` or `20261220010000` migrations).
 
 For an existing deployment, run the unapplied additive migration(s) only. They preserve booking IDs and existing seat records. Do not rerun the original `schema.sql` over an existing installation.
-6. Add the admin user in Authentication > Users, then run:
-   `insert into admins select id from auth.users where email = 'you@example.com';`
+9. Add both authorized admin users in **Authentication > Users** (disable public sign-ups in **Authentication > Sign In / Providers**), then register their Auth UUIDs in `public.admins`:
+   ```sql
+   insert into public.admins (user_id)
+   select id from auth.users
+   where lower(email) in ('btechaids2511307@smvec.ac.in', 'roshanroshan6195@gmail.com')
+   on conflict (user_id) do nothing;
+   ```
 
 The accessibility map intentionally starts unverified. An admin must measure and configure the accessible seat numbers, continuous step-free route, and at least 90 cm circulation clearance before wheelchair bookings can use those seats. Assignments are rejected server-side if those details are missing.
 
