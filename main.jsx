@@ -14,7 +14,6 @@ const GOOGLE_MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY?.trim();
 const SOLVER_URL = import.meta.env.VITE_SOLVER_URL?.trim();
 const WHATSAPP_API_URL = import.meta.env.VITE_WHATSAPP_API_URL?.trim();
 const HALL_GLB_URL = import.meta.env.VITE_HALL_GLB_URL?.trim() || "/banquet_hall_deck2_wooden_floor.glb";
-const ADMIN_EMAIL = "btechaids2511307@smvec.ac.in";
 const isConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 const db = isConfigured ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 const TABLES = Array.from({ length: 50 }, (_, i) => i + 1);
@@ -157,7 +156,7 @@ function App() {
   const [formError, setFormError] = useState("");
   const [msg, setMsg] = useState("");
   const [q, setQ] = useState("");
-  const [login, setLogin] = useState({ email: ADMIN_EMAIL, password: "" });
+  const [login, setLogin] = useState({ email: "", password: "" });
   const [busy, setBusy] = useState(false);
   const [heatmap, setHeatmap] = useState(false);
   const [selectedSeatView, setSelectedSeatView] = useState(null);
@@ -968,7 +967,7 @@ function App() {
         <p className="header-subtitle">A day to celebrate, a place for everyone we love</p>
         <nav>
           <button className={view === "book" ? "nav-active" : ""} onClick={() => { setView("book"); setDone(null); reset(); }}>RSVP</button>
-          <button className={view === "admin" ? "nav-active" : ""} onClick={() => setView("admin")}>Admin</button>
+          <button className={view === "admin" ? "nav-active" : ""} onClick={() => { setLogin({ email: "", password: "" }); setAuthMessage(""); setShowPassword(false); setView("admin"); }}>Admin</button>
           {awsEnabled() && <button onClick={awsLogin}>{awsIdToken() ? "AWS account" : "Sign in with AWS"}</button>}
         </nav>
       </header>
@@ -1405,38 +1404,49 @@ function App() {
 
       {view === "admin" && !admin && (
         <section className="card auth-card">
-          {!authUser ? <>
+          {!authUser ? <form className="auth-form" autoComplete="off" onSubmit={async (e) => {
+            e.preventDefault();
+            setAuthMessage("");
+            setMsg("");
+            if (!login.email.trim() || !login.password) {
+              return setAuthMessage("Enter admin email and password.");
+            }
+            const { error } = await db.auth.signInWithPassword({ email: login.email.trim(), password: login.password });
+            if (error) {
+              setAuthMessage("Invalid credentials or unauthorized access");
+              return;
+            }
+            const { data: isAdminUser } = await db.rpc("is_admin");
+            if (!isAdminUser) {
+              await db.auth.signOut();
+              setAuthMessage("Invalid credentials or unauthorized access");
+              return;
+            }
+            setLogin({ email: "", password: "" });
+            await load();
+          }}>
             <h2>Admin login</h2>
             <p className="small-note">Authorized administrator access only.</p>
-            <input type="email" value={ADMIN_EMAIL} readOnly aria-label="Authorized administrator email" autoComplete="username" />
+            <input type="email" name="admin_email_entry" placeholder="Enter admin email" value={login.email} onChange={(e) => setLogin({ ...login, email: e.target.value })} autoComplete="off" />
             <div className="password-input-group">
-              <input type={showPassword ? "text" : "password"} placeholder="Password" autoComplete="current-password" value={login.password} onChange={(e) => setLogin({ ...login, password: e.target.value })} />
+              <input type={showPassword ? "text" : "password"} name="admin_pass_entry" placeholder="Password" autoComplete="new-password" value={login.password} onChange={(e) => setLogin({ ...login, password: e.target.value })} />
               <button type="button" className="secondary-button" onClick={() => setShowPassword((v) => !v)} aria-label={showPassword ? "Hide password" : "Show password"}>
                 {showPassword ? "Hide" : "Show"}
               </button>
             </div>
             {authMessage && <p className="setup-notice" role="status">{authMessage}</p>}
-            <button type="button" onClick={async () => {
-              setAuthMessage("");
-              setMsg("");
-              if (!login.password) {
-                return setAuthMessage("Enter your administrator password.");
-              }
-              const { error } = await db.auth.signInWithPassword({ email: ADMIN_EMAIL, password: login.password });
-              if (error) setAuthMessage(error.message);
-              else await load();
-            }}>Login</button>
+            <button type="submit">Login</button>
             <button type="button" className="secondary-button" onClick={async () => {
               setAuthMessage("");
-              const { error } = await db.auth.resetPasswordForEmail(ADMIN_EMAIL, { redirectTo: window.location.origin });
-              if (error) setAuthMessage(error.message);
-              else setAuthMessage("A password reset link has been sent to the authorized administrator email.");
+              if (!login.email.trim()) return setAuthMessage("Enter admin email above first.");
+              await db.auth.resetPasswordForEmail(login.email.trim(), { redirectTo: window.location.origin });
+              setAuthMessage("If this email is registered, a password reset link has been sent.");
             }}>Forgot password</button>
-          </> : <>
+          </form> : <>
             <h2>Access denied</h2>
-            <p>Signed in as <b>{authUser.email}</b>, which is not an authorized administrator account.</p>
+            <p>Invalid credentials or unauthorized access.</p>
             <div className="row">
-              <button type="button" className="secondary-button" onClick={() => run(db.auth.signOut())}>Sign out</button>
+              <button type="button" className="secondary-button" onClick={() => { setLogin({ email: "", password: "" }); run(db.auth.signOut()); }}>Sign out</button>
             </div>
           </>}
         </section>
@@ -1447,7 +1457,7 @@ function App() {
         <div className="row">
           <input placeholder="Search name, phone or booking ID" value={q} onChange={(e) => setQ(e.target.value)} />
           <button onClick={exportCsv}>Export CSV</button>
-          <button onClick={() => run(db.auth.signOut())}>Sign out</button>
+          <button onClick={() => { setLogin({ email: "", password: "" }); setShowPassword(false); run(db.auth.signOut()); }}>Sign out</button>
         </div>
         <div className="hall"><table>
           <thead><tr>{["Booking", "Family", "Representative", "Contact", "Side", "Seats", ""].map((h) => <th key={h}>{h}</th>)}</tr></thead>
@@ -1793,7 +1803,7 @@ button:disabled{cursor:not-allowed;opacity:.65}
 .confirmed-3d-panel{margin:18px 0;border:1px solid var(--line);border-radius:14px}
 .password-input-group{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center}
 .password-input-group button{margin:0!important;padding:9px 14px!important}
-.auth-card{max-width:480px;display:grid;gap:10px}
+.auth-card,.auth-form{max-width:480px;display:grid;gap:10px}
 .auth-sql{margin:4px 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#f8f9f6;font-size:11px;overflow:auto;text-align:left}
 .site-footer{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 20px;margin-top:28px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:12px;text-align:center}
 .card{text-align:center;background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:24px;margin:20px auto;max-width:560px;box-shadow:0 10px 28px #26382c0a}

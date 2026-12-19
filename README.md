@@ -12,7 +12,8 @@ For a new project:
 5. Run `supabase/migrations/20261219120000_eight_chairs_per_table.sql`.
 6. Run `supabase/migrations/20261219140000_data_api_grants_and_auth.sql`.
 7. Run `supabase/migrations/20261219150000_guest_ages_uncle_constraint.sql`.
-8. Run `supabase/migrations/20261220000000_single_admin_enforcement.sql`.
+8. Run `supabase/migrations/20261220000000_single_admin_enforcement.sql` (superseded by step 9).
+9. Run `supabase/migrations/20261220010000_two_admin_enforcement.sql`.
 
 For an existing deployment, run the unapplied additive migration(s) only. They preserve booking IDs and existing seat records. Do not rerun the original `schema.sql` over an existing installation.
 6. Add the admin user in Authentication > Users, then run:
