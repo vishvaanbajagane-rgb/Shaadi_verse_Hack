@@ -1,0 +1,326 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: ShaadiVerse AWS backend
+
+Parameters:
+  AppName:
+    Type: String
+    Default: shaadiverse
+  SesSender:
+    Type: String
+    Description: Verified SES From address
+  BedrockModelId:
+    Type: String
+    Default: anthropic.claude-3-haiku-20240307-v1:0
+  FrontendOrigin:
+    Type: String
+    Default: http://localhost:5173
+  CognitoDomainPrefix:
+    Type: String
+    Description: Globally unique prefix for the Cognito Hosted UI domain
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 30
+    MemorySize: 512
+    Environment:
+      Variables:
+        APP_NAME: !Ref AppName
+
+Resources:
+  GuestUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub "${AppName}-users"
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          RequireUppercase: true
+
+  GuestUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub "${AppName}-web"
+      UserPoolId: !Ref GuestUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_REFRESH_TOKEN_AUTH
+        - ALLOW_USER_SRP_AUTH
+      SupportedIdentityProviders: [COGNITO]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email, profile]
+      CallbackURLs:
+        - !Ref FrontendOrigin
+      LogoutURLs:
+        - !Ref FrontendOrigin
+
+  CognitoDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Ref CognitoDomainPrefix
+      UserPoolId: !Ref GuestUserPool
+
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: Admins
+      UserPoolId: !Ref GuestUserPool
+      Precedence: 1
+
+  GuestGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: Guests
+      UserPoolId: !Ref GuestUserPool
+      Precedence: 2
+
+  SeatsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AppName}-seats"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+
+  JobsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AppName}-jobs"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+
+  AppSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub "${AppName}/application"
+      Description: External integration secret for ShaadiVerse
+      GenerateSecretString:
+        SecretStringTemplate: '{"whatsappToken":"","notConfigured":true}'
+        GenerateStringKey: value
+        PasswordLength: 32
+        ExcludeCharacters: "\"@/\\"
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambdas/api/
+      Handler: app.handler
+      AutoPublishAlias: live
+      ProvisionedConcurrencyConfig:
+        ProvisionedConcurrentExecutions: 1
+      Environment:
+        Variables:
+          SEATS_TABLE: !Ref SeatsTable
+          JOBS_TABLE: !Ref JobsTable
+          SOLVER_FUNCTION_NAME: !Ref SolverFunction
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          SES_SENDER: !Ref SesSender
+          APP_SECRET_ARN: !Ref AppSecret
+          APP_SECRET_NAME: !Sub "${AppName}/application"
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SeatsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref JobsTable
+        - Statement:
+            Effect: Allow
+            Action:
+              - lambda:InvokeFunction
+            Resource: !GetAtt SolverFunction.Arn
+        - Statement:
+            Effect: Allow
+            Action:
+              - bedrock:InvokeModel
+              - bedrock:Converse
+            Resource: "*"
+        - Statement:
+            Effect: Allow
+            Action:
+              - ses:SendEmail
+              - ses:SendRawEmail
+              - ses:SendEmail
+            Resource: "*"
+        - Statement:
+            Effect: Allow
+            Action:
+              - secretsmanager:GetSecretValue
+            Resource: !Ref AppSecret
+      Events:
+        Health:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiVerseHttpApi
+            Path: /health
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        Status:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiVerseHttpApi
+            Path: /aws/status
+            Method: GET
+        Seats:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiVerseHttpApi
+            Path: /seating/reserve
+            Method: POST
+        Solver:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiVerseHttpApi
+            Path: /solver
+            Method: POST
+        Ai:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiVerseHttpApi
+            Path: /ai
+            Method: POST
+        Email:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiVerseHttpApi
+            Path: /email
+            Method: POST
+        SecretStatus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShaadiVerseHttpApi
+            Path: /secret/status
+            Method: POST
+
+  SolverFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambdas/solver/
+      Handler: app.handler
+      MemorySize: 1024
+      Timeout: 120
+
+  WarmerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambdas/warmer/
+      Handler: app.handler
+
+  ShaadiVerseHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: "$default"
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref FrontendOrigin
+        AllowHeaders: [authorization, content-type]
+        AllowMethods: [GET, POST, OPTIONS]
+      Auth:
+        DefaultAuthorizer: CognitoAuthorizer
+        Authorizers:
+          CognitoAuthorizer:
+            JwtConfiguration:
+              issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${GuestUserPool}"
+              audience:
+                - !Ref GuestUserPoolClient
+
+  WarmerSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Warm the ShaadiVerse API Lambda
+      ScheduleExpression: rate(5 minutes)
+      State: ENABLED
+      Targets:
+        - Arn: !GetAtt ApiFunction.Arn
+          Id: ApiWarmer
+        - Arn: !GetAtt WarmerFunction.Arn
+          Id: DedicatedWarmer
+
+  SolverSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Run the ShaadiVerse solver on a schedule
+      ScheduleExpression: rate(30 minutes)
+      State: ENABLED
+      Targets:
+        - Arn: !GetAtt SolverFunction.Arn
+          Id: ScheduledSolver
+
+  WarmerSchedulePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ApiFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt WarmerSchedule.Arn
+
+  DedicatedWarmerSchedulePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WarmerFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt WarmerSchedule.Arn
+
+  SolverSchedulePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref SolverFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt SolverSchedule.Arn
+
+  ApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: ShaadiVerse API Lambda errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+
+Outputs:
+  ApiUrl:
+    Value: !Sub "https://${ShaadiVerseHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  CognitoUserPoolId:
+    Value: !Ref GuestUserPool
+  CognitoClientId:
+    Value: !Ref GuestUserPoolClient
+  CognitoDomain:
+    Value: !Sub "${CognitoDomainPrefix}.auth.${AWS::Region}.amazoncognito.com"
+  CognitoRegion:
+    Value: !Ref AWS::Region
+  AppSecretArn:
+    Value: !Ref AppSecret
