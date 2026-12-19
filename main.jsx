@@ -1429,7 +1429,7 @@ function App() {
             <p className="small-note">Authorized administrator access only.</p>
             <input type="email" name="admin_email_entry" placeholder="Enter admin email" value={login.email} onChange={(e) => setLogin({ ...login, email: e.target.value })} autoComplete="off" />
             <div className="password-input-group">
-              <input type={showPassword ? "text" : "password"} name="admin_pass_entry" placeholder="Password" autoComplete="new-password" value={login.password} onChange={(e) => setLogin({ ...login, password: e.target.value })} />
+              <input type={showPassword ? "text" : "password"} name="admin_pass_entry" placeholder="Enter password" autoComplete="new-password" value={login.password} onChange={(e) => setLogin({ ...login, password: e.target.value })} />
               <button type="button" className="secondary-button" onClick={() => setShowPassword((v) => !v)} aria-label={showPassword ? "Hide password" : "Show password"}>
                 {showPassword ? "Hide" : "Show"}
               </button>
